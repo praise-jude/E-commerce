@@ -1,365 +1,257 @@
-import React, { useState } from 'react';
-import { PRODUCTS } from './data/products';
-import { Product, CartItem, Order, UserProfile, Currency } from './types';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Product, CartItem, Currency, Order, StoreInfo, CATEGORIES, money, naira } from './types';
+import { api, load, save } from './api';
 import { ProductDetailModal } from './components/ProductDetailModal';
-import { CartDrawer } from './components/CartDrawer';
+import { CartDrawer, lineKey } from './components/CartDrawer';
 import { CheckoutModal } from './components/CheckoutModal';
-import { ProfileModal } from './components/ProfileModal';
-import { AdminModal } from './components/AdminModal';
+import { ProfileModal, SavedOrder } from './components/ProfileModal';
+
+const DEFAULT_STORE: StoreInfo = { usdRate: 1500, deliveryFee: 2500, freeDeliveryOver: 50000, whatsapp: '', payments: { paystack: false, transfer: false, cod: false } };
 
 export function App() {
-  const [products, setProducts] = useState<Product[]>(PRODUCTS);
-  const [selectedCategory, setSelectedCategory] = useState<string>('All');
-  const [searchQuery, setSearchQuery] = useState<string>('');
-  const [currency, setCurrency] = useState<Currency>('NGN');
-  
-  const [cart, setCart] = useState<CartItem[]>([]);
-  const [wishlist, setWishlist] = useState<string[]>([]);
-  const [orders, setOrders] = useState<Order[]>([]);
-  const [userProfile, setUserProfile] = useState<UserProfile>({
-    name: 'Oluwaseun Adebayo',
-    email: 'oluwaseun@example.com',
-    phone: '+234 803 123 4567',
-    addresses: ['15 Admiralty Way, Lekki Phase 1, Lagos'],
-  });
+  const [products, setProducts] = useState<Product[]>([]);
+  const [store, setStore] = useState<StoreInfo>(DEFAULT_STORE);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [category, setCategory] = useState('All');
+  const [search, setSearch] = useState('');
+  const [currency, setCurrency] = useState<Currency>(() => load('vortex.currency', 'NGN'));
+  const [cart, setCart] = useState<CartItem[]>(() => load('vortex.cart', []));
+  const [wishlist, setWishlist] = useState<string[]>(() => load('vortex.wishlist', []));
+  const [orders, setOrders] = useState<SavedOrder[]>(() => load('vortex.orders', []));
+  const [selected, setSelected] = useState<Product | null>(null);
+  const [cartOpen, setCartOpen] = useState(false);
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [ordersOpen, setOrdersOpen] = useState(false);
 
-  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
-  const [isCartOpen, setIsCartOpen] = useState(false);
-  const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
-  const [isProfileOpen, setIsProfileOpen] = useState(false);
-  const [isAdminOpen, setIsAdminOpen] = useState(false);
+  const fetchProducts = useCallback(() => {
+    setLoading(true);
+    setLoadError('');
+    api<{ products: Product[]; store: StoreInfo }>('products.php')
+      .then((r) => {
+        setProducts(r.products);
+        setStore(r.store);
+        // Keep the cart in step with the shop: current prices, and nothing that was removed or sold out.
+        setCart((c) => c.flatMap((i) => {
+          const p = r.products.find((x) => x.id === i.product.id);
+          return p && p.inStock ? [{ ...i, product: p }] : [];
+        }));
+      })
+      .catch((e) => setLoadError(e.message))
+      .finally(() => setLoading(false));
+  }, []);
+  useEffect(fetchProducts, [fetchProducts]);
 
-  const categories = ['All', 'Ankara', 'Agbada', 'Kaftan', 'Streetwear'];
+  useEffect(() => save('vortex.cart', cart), [cart]);
+  useEffect(() => save('vortex.wishlist', wishlist), [wishlist]);
+  useEffect(() => save('vortex.orders', orders), [orders]);
+  useEffect(() => save('vortex.currency', currency), [currency]);
 
-  const filteredProducts = products.filter((p) => {
-    const matchesCategory = selectedCategory === 'All' || p.category === selectedCategory;
-    const matchesSearch = p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                          p.description.toLowerCase().includes(searchQuery.toLowerCase());
-    return matchesCategory && matchesSearch;
-  });
+  const shown = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return products.filter((p) => (category === 'All' || p.category === category) && (!q || `${p.name} ${p.description} ${p.category}`.toLowerCase().includes(q)));
+  }, [products, category, search]);
 
-  const handleAddToCart = (product: Product, size: string, color: string, qty: number = 1) => {
+  const addToCart = (product: Product, size: string, color: string, qty: number) => {
     setCart((prev) => {
-      const existingIndex = prev.findIndex(
-        (item) => item.product.id === product.id && item.selectedSize === size && item.selectedColor === color
-      );
-      if (existingIndex > -1) {
-        const updated = [...prev];
-        updated[existingIndex].quantity += qty;
-        return updated;
-      }
+      const key = `${product.id}|${size}|${color}`;
+      const at = prev.findIndex((i) => lineKey(i) === key);
+      if (at > -1) return prev.map((i, n) => (n === at ? { ...i, quantity: Math.min(20, i.quantity + qty) } : i));
       return [...prev, { product, quantity: qty, selectedSize: size, selectedColor: color }];
     });
-    setIsCartOpen(true);
+    setCartOpen(true);
   };
+  const updateQuantity = (key: string, quantity: number) =>
+    setCart((prev) => (quantity <= 0 ? prev.filter((i) => lineKey(i) !== key) : prev.map((i) => (lineKey(i) === key ? { ...i, quantity } : i))));
 
-  const handleUpdateQuantity = (productId: string, quantity: number) => {
-    if (quantity <= 0) {
-      setCart((prev) => prev.filter((item) => item.product.id !== productId));
-    } else {
-      setCart((prev) => {
-        return prev.map((item) => 
-          item.product.id === productId ? { ...item, quantity } : item
-        );
-      });
-    }
-  };
+  const rememberOrder = (order: Order, phone: string) =>
+    setOrders((prev) => [{ order, phone }, ...prev.filter((s) => s.order.id !== order.id)].slice(0, 50));
+  const updateOrder = (order: Order, phone: string) =>
+    setOrders((prev) => prev.map((s) => (s.order.id === order.id ? { order, phone } : s)));
 
-  const handleRemoveItem = (productId: string) => {
-    setCart((prev) => prev.filter((item) => item.product.id !== productId));
-  };
-
-  const handleToggleWishlist = (productId: string) => {
-    setWishlist((prev) =>
-      prev.includes(productId) ? prev.filter((id) => id !== productId) : [...prev, productId]
-    );
-  };
-
-  const handleAddProduct = (newProduct: Product) => {
-    setProducts((prev) => [newProduct, ...prev]);
-  };
-
-  const handleDeleteProduct = (id: string) => {
-    setProducts((prev) => prev.filter((p) => p.id !== id));
-  };
-
-  const handleCheckoutComplete = (orderData: {
-    customerName: string;
-    phone: string;
-    address: string;
-    city: string;
-    paymentMethod: 'paystack' | 'flutterwave' | 'cod';
-  }) => {
-    const totalNGN = cart.reduce((sum, item) => sum + item.product.priceNGN * item.quantity, 0);
-    const totalUSD = cart.reduce((sum, item) => sum + item.product.priceUSD * item.quantity, 0);
-    const newOrder: Order = {
-      id: 'NGX-' + Math.floor(100000 + Math.random() * 900000),
-      items: [...cart],
-      totalNGN,
-      totalUSD,
-      total: totalNGN,
-      currency,
-      gateway: orderData.paymentMethod === 'cod' ? 'paystack' : orderData.paymentMethod,
-      status: 'Processing',
-      date: new Date().toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' }),
-      createdAt: new Date().toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' }),
-      ...orderData,
-    };
-
-    setOrders((prev) => [newOrder, ...prev]);
-    setCart([]);
-    setIsCheckoutOpen(false);
-    alert(`Order ${newOrder.id} placed successfully! Thank you for shopping with us.`);
-  };
+  const payments = [store.payments.paystack && 'by card', store.payments.transfer && 'by bank transfer', store.payments.cod && 'on delivery'].filter(Boolean) as string[];
+  const itemCount = cart.reduce((s, i) => s + i.quantity, 0);
 
   return (
     <div className="min-h-screen bg-gray-50 text-gray-800">
-      {/* Top Announcement Bar */}
-      <div className="bg-emerald-800 py-2 text-center text-xs font-medium text-white sm:text-sm">
-        🇳🇬 Free Nationwide Delivery on Orders over ₦50,000 | Pay with Paystack & Flutterwave
+      <div className="bg-emerald-800 px-4 py-2 text-center text-xs font-medium text-white sm:text-sm">
+        Free delivery on orders over {naira(store.freeDeliveryOver)}
+        {payments.length > 0 && ` · Pay ${payments.join(', ').replace(/, ([^,]*)$/, ' or $1')}`}
       </div>
 
-      {/* Navigation Header */}
       <header className="sticky top-0 z-40 bg-white shadow-sm">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-4 sm:px-6 lg:px-8">
-          <div className="flex items-center space-x-3">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-4 sm:px-6 lg:px-8">
+          <a href={import.meta.env.BASE_URL} className="flex items-center gap-2">
             <span className="text-2xl font-black tracking-tight text-emerald-700">VORTEX</span>
-            <span className="rounded bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">NIGERIA</span>
-          </div>
+            <span className="hidden rounded bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800 sm:inline">Nigeria</span>
+          </a>
 
-          <div className="hidden flex-1 max-w-md mx-8 lg:block">
-            <input
-              type="text"
-              placeholder="Search Ankara, Agbada, Kaftan..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full rounded-full border border-gray-300 bg-gray-50 px-4 py-2 text-sm focus:border-emerald-600 focus:bg-white focus:outline-none"
-            />
-          </div>
+          <input
+            type="search"
+            aria-label="Search the shop"
+            placeholder="Search Ankara, Agbada, Kaftan…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="mx-8 hidden max-w-md flex-1 rounded-full border border-gray-300 bg-gray-50 px-4 py-2 text-sm focus:border-emerald-600 focus:bg-white focus:outline-none lg:block"
+          />
 
-          <div className="flex items-center space-x-4">
+          <div className="flex items-center gap-2 sm:gap-3">
             <button
               onClick={() => setCurrency(currency === 'NGN' ? 'USD' : 'NGN')}
+              aria-label={`Show prices in ${currency === 'NGN' ? 'US dollars' : 'naira'}`}
               className="rounded-lg bg-gray-100 px-3 py-2 text-xs font-bold text-gray-700 hover:bg-gray-200"
             >
-              {currency === 'NGN' ? '🇳🇬 NGN (₦)' : '🇺🇸 USD ($)'}
+              {currency === 'NGN' ? '₦ NGN' : '$ USD'}
             </button>
-            <button
-              onClick={() => setIsAdminOpen(true)}
-              className="hidden rounded-lg bg-gray-100 px-3 py-2 text-xs font-bold text-gray-700 hover:bg-gray-200 sm:block"
-            >
-              ⚙️ Admin Panel
+            <button onClick={() => setOrdersOpen(true)} className="rounded-lg bg-gray-100 px-3 py-2 text-xs font-bold text-gray-700 hover:bg-gray-200">
+              My orders
             </button>
-            <button
-              onClick={() => setIsProfileOpen(true)}
-              className="rounded-full bg-gray-100 p-2 text-gray-700 hover:bg-gray-200"
-              title="My Account"
-            >
-              👤
-            </button>
-            <button
-              onClick={() => setIsCartOpen(true)}
-              className="relative rounded-full bg-emerald-600 p-2.5 text-white shadow-md hover:bg-emerald-700"
-              title="Shopping Cart"
-            >
+            <button onClick={() => setCartOpen(true)} aria-label={`Cart, ${itemCount} items`} className="relative rounded-full bg-emerald-600 p-2.5 text-white shadow-md hover:bg-emerald-700">
               🛍️
-              {cart.length > 0 && (
-                <span className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-amber-500 text-xs font-bold text-white">
-                  {cart.reduce((sum, item) => sum + item.quantity, 0)}
-                </span>
+              {itemCount > 0 && (
+                <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-500 px-1 text-xs font-bold text-white">{itemCount}</span>
               )}
             </button>
           </div>
         </div>
+        <div className="px-4 pb-3 lg:hidden">
+          <input
+            type="search"
+            aria-label="Search the shop"
+            placeholder="Search Ankara, Agbada, Kaftan…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="w-full rounded-full border border-gray-300 bg-gray-50 px-4 py-2 text-sm focus:border-emerald-600 focus:bg-white focus:outline-none"
+          />
+        </div>
       </header>
 
-      {/* Hero Banner */}
       <section className="relative bg-emerald-900 text-white">
-        <div className="absolute inset-0 opacity-20 bg-[radial-gradient(#10b981_1px,transparent_1px)] [background-size:16px_16px]"></div>
+        <div className="absolute inset-0 bg-[radial-gradient(#10b981_1px,transparent_1px)] opacity-20 [background-size:16px_16px]" />
         <div className="relative mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8 lg:py-24">
           <div className="max-w-2xl">
-            <h1 className="text-4xl font-extrabold tracking-tight sm:text-5xl lg:text-6xl">
-              Authentic Nigerian Fashion & Style
-            </h1>
+            <h1 className="text-4xl font-extrabold tracking-tight sm:text-5xl lg:text-6xl">Authentic Nigerian fashion &amp; style</h1>
             <p className="mt-4 text-lg text-emerald-100">
-              Discover premium quality Ankara prints, executive Agbada, and modern streetwear designed and crafted in Lagos, Nigeria.
+              Ankara prints, executive Agbada, Kaftans and modern streetwear, made by tailors in Lagos and delivered across Nigeria.
             </p>
             <div className="mt-8 flex flex-wrap gap-4">
-              <a
-                href="#shop"
-                className="rounded-xl bg-amber-500 px-8 py-3.5 font-bold text-white shadow-lg transition hover:bg-amber-600"
-              >
-                Shop Collection
-              </a>
-              <button
-                onClick={() => setIsAdminOpen(true)}
-                className="rounded-xl border border-emerald-400 bg-emerald-800/50 px-8 py-3.5 font-bold text-white backdrop-blur transition hover:bg-emerald-700"
-              >
-                Add New Product (Admin)
+              <a href="#shop" className="rounded-xl bg-amber-500 px-8 py-3.5 font-bold text-white shadow-lg transition hover:bg-amber-600">Shop the collection</a>
+              <button onClick={() => setOrdersOpen(true)} className="rounded-xl border border-emerald-400 bg-emerald-800/50 px-8 py-3.5 font-bold text-white transition hover:bg-emerald-700">
+                Track my order
               </button>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Main Shop Container */}
       <main id="shop" className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
-        {/* Category Filter Pills */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b pb-6">
           <div className="flex flex-wrap gap-2">
-            {categories.map((cat) => (
+            {['All', ...CATEGORIES].map((c) => (
               <button
-                key={cat}
-                onClick={() => setSelectedCategory(cat)}
-                className={`rounded-full px-5 py-2 text-sm font-semibold transition ${
-                  selectedCategory === cat
-                    ? 'bg-emerald-700 text-white shadow'
-                    : 'bg-white text-gray-600 border border-gray-200 hover:bg-gray-100'
-                }`}
+                key={c}
+                onClick={() => setCategory(c)}
+                aria-pressed={category === c}
+                className={`rounded-full px-5 py-2 text-sm font-semibold transition ${category === c ? 'bg-emerald-700 text-white shadow' : 'border border-gray-200 bg-white text-gray-600 hover:bg-gray-100'}`}
               >
-                {cat}
+                {c}
               </button>
             ))}
           </div>
-          <div className="text-sm text-gray-500">
-            Showing <span className="font-semibold text-gray-800">{filteredProducts.length}</span> items
+          {!loading && !loadError && <p className="text-sm text-gray-500"><span className="font-semibold text-gray-800">{shown.length}</span> {shown.length === 1 ? 'item' : 'items'}</p>}
+        </div>
+
+        {loading ? (
+          <div className="mt-8 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true">
+            {[0, 1, 2].map((n) => <div key={n} className="aspect-[4/5] animate-pulse rounded-2xl bg-gray-200" />)}
           </div>
-        </div>
-
-        {/* Product Grid */}
-        <div className="mt-8 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
-          {filteredProducts.map((product) => {
-            const isWishlisted = wishlist.includes(product.id);
-            return (
-              <div
-                key={product.id}
-                className="group relative flex flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm transition hover:shadow-xl"
-              >
-                <div
-                  onClick={() => setSelectedProduct(product)}
-                  className="relative aspect-[4/5] cursor-pointer overflow-hidden bg-gray-100"
-                >
-                  <img
-                    src={product.image}
-                    alt={product.name}
-                    className="h-full w-full object-cover object-center transition duration-300 group-hover:scale-105"
-                  />
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleToggleWishlist(product.id);
-                    }}
-                    className={`absolute right-3 top-3 rounded-full p-2.5 transition ${
-                      isWishlisted ? 'bg-red-50 text-red-500' : 'bg-white/80 text-gray-600 hover:bg-white'
-                    }`}
-                  >
-                    {isWishlisted ? '❤️' : '🤍'}
+        ) : loadError ? (
+          <div className="mt-12 text-center">
+            <p className="text-gray-600">The shop couldn't load: {loadError}</p>
+            <button onClick={fetchProducts} className="mt-4 rounded-lg bg-emerald-600 px-5 py-2 font-bold text-white hover:bg-emerald-700">Try again</button>
+          </div>
+        ) : shown.length === 0 ? (
+          <p className="mt-12 text-center text-gray-500">Nothing matches that yet. Try another word or category.</p>
+        ) : (
+          <div className="mt-8 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+            {shown.map((p) => {
+              const liked = wishlist.includes(p.id);
+              return (
+                <article key={p.id} className="group relative flex flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm transition hover:shadow-xl">
+                  <button onClick={() => setSelected(p)} className="relative aspect-[4/5] overflow-hidden bg-gray-100" aria-label={`View ${p.name}`}>
+                    <img src={p.image} alt={p.name} loading="lazy" className={`h-full w-full object-cover transition duration-300 group-hover:scale-105 ${p.inStock ? '' : 'opacity-60 grayscale'}`} />
+                    {!p.inStock ? (
+                      <span className="absolute left-3 top-3 rounded-md bg-gray-800 px-2.5 py-1 text-xs font-bold text-white">Sold out</span>
+                    ) : p.originalPrice ? (
+                      <span className="absolute left-3 top-3 rounded-md bg-amber-500 px-2.5 py-1 text-xs font-bold text-white shadow">Sale</span>
+                    ) : null}
                   </button>
-                  {product.originalPrice && (
-                    <span className="absolute left-3 top-3 rounded-md bg-amber-500 px-2.5 py-1 text-xs font-bold text-white shadow">
-                      Sale
-                    </span>
-                  )}
-                </div>
+                  <button
+                    onClick={() => setWishlist((w) => (liked ? w.filter((x) => x !== p.id) : [...w, p.id]))}
+                    aria-pressed={liked}
+                    aria-label={liked ? `Remove ${p.name} from saved items` : `Save ${p.name}`}
+                    className={`absolute right-3 top-3 rounded-full p-2.5 transition ${liked ? 'bg-red-50' : 'bg-white/80 hover:bg-white'}`}
+                  >
+                    {liked ? '❤️' : '🤍'}
+                  </button>
 
-                <div className="flex flex-1 flex-col justify-between p-5">
-                  <div>
-                    <span className="text-xs font-bold uppercase tracking-wider text-emerald-600">
-                      {product.category}
-                    </span>
-                    <h3
-                      onClick={() => setSelectedProduct(product)}
-                      className="mt-1 cursor-pointer font-bold text-gray-900 hover:text-emerald-700"
-                    >
-                      {product.name}
-                    </h3>
-                    <p className="mt-1 text-sm text-gray-500 line-clamp-1">{product.description}</p>
-                  </div>
-
-                  <div className="mt-4 flex items-center justify-between border-t pt-4">
+                  <div className="flex flex-1 flex-col justify-between p-5">
                     <div>
-                      <span className="text-xl font-black text-gray-900">
-                        {currency === 'NGN' ? `₦${product.priceNGN.toLocaleString()}` : `$${product.priceUSD.toFixed(2)}`}
-                      </span>
-                      {product.originalPrice && (
-                        <span className="ml-2 text-sm text-gray-400 line-through">
-                          {currency === 'NGN'
-                            ? `₦${(product.originalPrice).toLocaleString()}`
-                            : `$${(product.originalPrice / 1500).toFixed(2)}`}
-                        </span>
-                      )}
+                      <span className="text-xs font-bold text-emerald-600">{p.category}</span>
+                      <h3 className="mt-1 font-bold text-gray-900">
+                        <button onClick={() => setSelected(p)} className="text-left hover:text-emerald-700">{p.name}</button>
+                      </h3>
+                      <p className="mt-1 line-clamp-1 text-sm text-gray-500">{p.description}</p>
                     </div>
-                    <button
-                      onClick={() => setSelectedProduct(product)}
-                      className="rounded-xl bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-700 hover:bg-emerald-600 hover:text-white transition"
-                    >
-                      View Options
-                    </button>
+                    <div className="mt-4 flex items-center justify-between border-t pt-4">
+                      <div>
+                        <span className="text-xl font-black text-gray-900">{money(p.priceNGN, currency, store.usdRate)}</span>
+                        {p.originalPrice ? <span className="ml-2 text-sm text-gray-400 line-through">{money(p.originalPrice, currency, store.usdRate)}</span> : null}
+                      </div>
+                      <button onClick={() => setSelected(p)} className="rounded-xl bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-700 transition hover:bg-emerald-600 hover:text-white">
+                        View options
+                      </button>
+                    </div>
                   </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
       </main>
 
-      {/* Footer */}
       <footer className="mt-20 border-t bg-white py-12">
         <div className="mx-auto max-w-7xl px-4 text-center sm:px-6 lg:px-8">
-          <p className="text-sm font-semibold text-gray-700">
-            Vortex Nigeria — Proudly empowering local tailors and modern African fashion.
-          </p>
-          <p className="mt-2 text-xs text-gray-400">
-            Secure payments powered by Paystack & Flutterwave.
-          </p>
+          <p className="text-sm font-semibold text-gray-700">Vortex Nigeria: local tailors, modern African fashion.</p>
+          {store.whatsapp && (
+            <p className="mt-2 text-sm">
+              Questions? <a className="font-semibold text-emerald-700 underline" href={`https://wa.me/${store.whatsapp.replace(/\D/g, '')}`} target="_blank" rel="noopener">Chat with us on WhatsApp</a>
+            </p>
+          )}
+          {store.payments.paystack && <p className="mt-2 text-xs text-gray-400">Card payments are handled securely by Paystack.</p>}
         </div>
       </footer>
 
-      {/* Modals & Drawers */}
-      <ProductDetailModal
-        product={selectedProduct}
-        isOpen={!!selectedProduct}
-        onClose={() => setSelectedProduct(null)}
-        onAddToCart={handleAddToCart}
-        currency={currency}
-      />
-
+      <ProductDetailModal product={selected} onClose={() => setSelected(null)} onAddToCart={addToCart} currency={currency} rate={store.usdRate} />
       <CartDrawer
-        isOpen={isCartOpen}
-        onClose={() => setIsCartOpen(false)}
+        isOpen={cartOpen}
+        onClose={() => setCartOpen(false)}
         items={cart}
-        onUpdateQuantity={handleUpdateQuantity}
-        onRemoveItem={handleRemoveItem}
+        onUpdateQuantity={updateQuantity}
         currency={currency}
-        onProceedToCheckout={() => {
-          setIsCartOpen(false);
-          setIsCheckoutOpen(true);
-        }}
+        rate={store.usdRate}
+        freeDeliveryOver={store.freeDeliveryOver}
+        onProceedToCheckout={() => { setCartOpen(false); setCheckoutOpen(true); }}
       />
-
       <CheckoutModal
-        isOpen={isCheckoutOpen}
-        onClose={() => setIsCheckoutOpen(false)}
+        isOpen={checkoutOpen}
+        onClose={() => setCheckoutOpen(false)}
         items={cart}
         currency={currency}
-        onCompleteOrder={handleCheckoutComplete}
+        store={store}
+        onPlaced={(order) => { rememberOrder(order, load<{ phone: string }>('vortex.customer', { phone: '' }).phone); setCart([]); }}
       />
-
-      <ProfileModal
-        isOpen={isProfileOpen}
-        onClose={() => setIsProfileOpen(false)}
-        userProfile={userProfile}
-        orders={orders}
-        currency={currency}
-      />
-
-      <AdminModal
-        isOpen={isAdminOpen}
-        onClose={() => setIsAdminOpen(false)}
-        onAddProduct={handleAddProduct}
-        products={products}
-        onDeleteProduct={handleDeleteProduct}
-      />
+      <ProfileModal isOpen={ordersOpen} onClose={() => setOrdersOpen(false)} saved={orders} onUpdate={updateOrder} />
     </div>
   );
 }

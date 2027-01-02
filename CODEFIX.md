@@ -1,35 +1,56 @@
 ## What this is
 
-Vortex E-Commerce Upgrade with NGN/USD pricing, Paystack/Flutterwave payments, and user account management.
+Vortex, a Nigerian fashion shop (Ankara, Agbada, Kaftan, Streetwear) with a real backend and an Admin Control Center.
+
+- Shop: https://ewah.royalmancloud.com/shop/
+- Admin Control Center: https://ewah.royalmancloud.com/shop/admin/ (owner only, password protected)
+
+## How it works
+
+- Front end: React + TypeScript + Tailwind, built with Vite. Two pages: `index.html` (shop) and `admin/index.html` (Admin Control Center).
+- Back end: small PHP files in `public/api/` (copied as-is into the build). Data is in SQLite, in a `shop-data/` folder NEXT TO `public_html`, never inside it, so nobody can download it.
+  - `products.php`: products and shop settings.
+  - `orders.php`: place an order (prices always come from the database), track an order (order number + phone), check a Paystack payment with Paystack before marking it paid.
+  - `admin.php`: sign-in, orders, products, photo upload, payment and delivery settings.
+- Payments: Paystack (when both keys are set in Admin → Payments & delivery), bank transfer (when bank details are set), pay on delivery (on/off).
+- The Paystack secret key is only ever typed into the Admin Control Center. It is never in the code, in git or in chat.
 
 ## How to run it
 
 ```bash
 npm install
-npm run dev
+npm run dev      # the page only; the PHP API runs on the hosting
+npm run build    # type check + build into dist/
 ```
-
-App opens at http://localhost:5173
 
 ## Hosting
 
-- Ready to deploy on www.royalmancloud.com via GitHub repository integration.
+- Royalman Cloud hosting account hbh86cv (Starter), website ewah.royalmancloud.com, folder `/shop`.
+- ewah.royalmancloud.com also holds other projects (Ẹ̀wà Kitchen, /cards, /app and more). NEVER connect "Deploy from GitHub" to this website: it replaces the whole website.
+- Deploy = build, then put `dist/` into `public_html/shop`, keeping `public_html/shop/uploads` (product photos) and never touching `shop-data/`.
+- `royalman.json` says where this project deploys; CodeFix uses it.
+- First admin: open /shop/admin/ and set a password with the owner's email (allowed once, until the set-up time in `shop-data/config.php` runs out).
 
 ## Folders
 
-- src/components/: Modular components including modals, cart, checkout, and profile
-- src/data/: Product dataset with NGN/USD pricing
-- src/: Main application and types
+- `src/`: the shop (App.tsx, components/) and `src/admin/` (Admin Control Center)
+- `src/api.ts`: calls to the PHP API
+- `public/api/`: the PHP back end
+- `admin/index.html`: the admin page
 
 ## Rules
 
-- Fully non-destructive upgrade preserving all existing features and payment gateways.
+- Prices, stock and totals are decided by the server, never by the browser.
+- No fake data: no sample customers, orders or payments.
+- Keep `shop-data/` and `shop/uploads/` on every deploy.
 
 ## Done
 
-- Committed and pushed all recent e-commerce updates to GitHub (`https://github.com/praise-jude/E-commerce.git`).
-- Verified successful build output and type checking.
+- Real orders, tracking, Paystack verification, bank transfer and pay on delivery.
+- Admin Control Center: orders (status changes), products (add, edit, photos, sold out, delete), payments and delivery settings, password change.
+- Old browser-only admin panel and fake profile removed.
+- Tested live on a phone-sized screen; test orders deleted.
 
 ## Next
 
-- Follow the steps below to host on Royalman Cloud.
+- Owner: open /shop/admin/, create the admin password, then add bank details and/or Paystack keys in "Payments & delivery".

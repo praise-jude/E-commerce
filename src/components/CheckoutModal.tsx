@@ -1,252 +1,239 @@
-import React, { useState } from 'react';
-import { X, ShieldCheck, CreditCard } from 'lucide-react';
-import { CartItem, Currency, ShippingAddress, Order } from '../types';
+import React, { useEffect, useState } from 'react';
+import { X, ShieldCheck, CheckCircle2, Copy } from 'lucide-react';
+import { CartItem, Currency, Customer, Order, PaymentMethod, StoreInfo, PAYMENT_LABEL, money, naira } from '../types';
+import { api, load, save } from '../api';
 
-interface CheckoutModalProps {
+interface Props {
   isOpen: boolean;
   onClose: () => void;
-  items?: CartItem[];
-  cart?: CartItem[];
-  currency?: Currency;
-  onOrderSuccess?: (order: Order) => void;
-  onCompleteOrder?: (orderData: {
-    customerName: string;
-    phone: string;
-    address: string;
-    city: string;
-    paymentMethod: 'paystack' | 'flutterwave' | 'cod';
-  }) => void;
+  items: CartItem[];
+  currency: Currency;
+  store: StoreInfo;
+  onPlaced: (order: Order) => void;
 }
 
-export const CheckoutModal: React.FC<CheckoutModalProps> = ({
-  isOpen,
-  onClose,
-  items: propsItems,
-  cart,
-  currency = 'NGN',
-  onOrderSuccess,
-  onCompleteOrder,
-}) => {
-  const items = propsItems || cart || [];
-  const [step, setStep] = useState<'shipping' | 'payment'>('shipping');
-  const [gateway, setGateway] = useState<'paystack' | 'flutterwave'>('paystack');
-  const [loading, setLoading] = useState(false);
-  const [shipping, setShipping] = useState<ShippingAddress>({
-    fullName: 'Oluwaseun Adebayo',
-    email: 'oluwaseun@example.com',
-    phone: '+234 803 123 4567',
-    address: '15 Admiralty Way, Lekki Phase 1',
-    city: 'Lagos',
-    state: 'Lagos',
-    country: 'Nigeria',
+type Placed = { order: Order; paystack?: { key: string; email: string; amount: number; reference: string }; bank?: { bankName: string; accountName: string; accountNumber: string } };
+
+declare global {
+  interface Window {
+    PaystackPop?: { setup: (o: Record<string, unknown>) => { openIframe: () => void } };
+  }
+}
+
+function loadPaystack(): Promise<void> {
+  if (window.PaystackPop) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://js.paystack.co/v1/inline.js';
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error('Paystack could not load. Check your connection and try again.'));
+    document.head.appendChild(s);
   });
+}
+
+const EMPTY: Customer = { name: '', email: '', phone: '', address: '', city: '', state: '', country: 'Nigeria' };
+
+export const CheckoutModal: React.FC<Props> = ({ isOpen, onClose, items, currency, store, onPlaced }) => {
+  const methods = (Object.keys(PAYMENT_LABEL) as PaymentMethod[]).filter((m) => store.payments[m]);
+  const [customer, setCustomer] = useState<Customer>(() => load('vortex.customer', EMPTY));
+  const [note, setNote] = useState('');
+  const [payment, setPayment] = useState<PaymentMethod | ''>('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [placed, setPlaced] = useState<Placed | null>(null);
+  const [paid, setPaid] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) { setError(''); setPlaced(null); setPaid(false); setNote(''); }
+  }, [isOpen]);
+  useEffect(() => {
+    if (!payment || !methods.includes(payment)) setPayment(methods[0] ?? '');
+  }, [methods.join(), payment]);
 
   if (!isOpen) return null;
 
-  const totalNGN = items.reduce((sum, item) => sum + (item.product.priceNGN || item.product.price) * item.quantity, 0);
-  const totalUSD = items.reduce((sum, item) => sum + (item.product.priceUSD || item.product.price) * item.quantity, 0);
+  const subtotal = items.reduce((s, i) => s + i.product.priceNGN * i.quantity, 0);
+  const delivery = subtotal >= store.freeDeliveryOver ? 0 : store.deliveryFee;
+  const total = subtotal + delivery;
+  const set = (k: keyof Customer) => (e: React.ChangeEvent<HTMLInputElement>) => setCustomer({ ...customer, [k]: e.target.value });
 
-  const handleSubmitShipping = (e: React.FormEvent) => {
+  const verify = async (id: string) => {
+    setBusy(true);
+    setError('');
+    try {
+      const r = await api<{ order: Order }>('orders.php?verify=1', { json: { id } });
+      setPlaced((p) => (p ? { ...p, order: r.order } : p));
+      onPlaced(r.order);
+      setPaid(true);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const payWithPaystack = async (p: Placed) => {
+    if (!p.paystack) return;
+    try {
+      await loadPaystack();
+    } catch (e) {
+      setError((e as Error).message);
+      return;
+    }
+    window.PaystackPop!.setup({
+      key: p.paystack.key,
+      email: p.paystack.email,
+      amount: p.paystack.amount,
+      currency: 'NGN',
+      ref: p.paystack.reference,
+      callback: function () { verify(p.order.id); },
+      onClose: function () { setError('Payment window closed. Your order is saved: press "Pay now" to finish paying.'); },
+    }).openIframe();
+  };
+
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setStep('payment');
+    if (!payment) return;
+    setBusy(true);
+    setError('');
+    save('vortex.customer', customer);
+    try {
+      const r = await api<Placed>('orders.php', {
+        json: {
+          customer, note, payment,
+          items: items.map((i) => ({ id: i.product.id, qty: i.quantity, size: i.selectedSize, color: i.selectedColor })),
+        },
+      });
+      setPlaced(r);
+      onPlaced(r.order);
+      if (r.paystack) payWithPaystack(r);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const handlePay = () => {
-    setLoading(true);
-    setTimeout(() => {
-      setLoading(false);
-      if (onCompleteOrder) {
-        onCompleteOrder({
-          customerName: shipping.fullName,
-          phone: shipping.phone,
-          address: shipping.address,
-          city: shipping.city,
-          paymentMethod: gateway,
-        });
-      } else if (onOrderSuccess) {
-        const newOrder: Order = {
-          id: 'ORD-' + Math.floor(100000 + Math.random() * 900000),
-          items: [...items],
-          totalNGN,
-          totalUSD,
-          currency,
-          gateway,
-          paymentMethod: gateway,
-          status: 'Processing',
-          date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-          shipping,
-        };
-        onOrderSuccess(newOrder);
-      }
-      onClose();
-    }, 1500);
-  };
+  const field = (k: keyof Customer, label: string, type = 'text', auto = '') => (
+    <label className="block text-sm">
+      <span className="mb-1 block font-semibold text-gray-700">{label}</span>
+      <input
+        required
+        type={type}
+        autoComplete={auto}
+        value={customer[k]}
+        onChange={set(k)}
+        className="w-full rounded-lg border border-gray-300 px-3 py-2 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+      />
+    </label>
+  );
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto">
-      <div className="flex items-center justify-center min-h-screen px-4 pt-4 pb-20 text-center sm:block sm:p-0">
-        <div className="fixed inset-0 transition-opacity bg-black bg-opacity-50" onClick={onClose} />
-        <div className="inline-block align-bottom bg-white rounded-lg text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:align-middle sm:max-w-lg sm:w-full">
-          <div className="flex items-center justify-between px-6 py-4 bg-gray-50 border-b border-gray-200">
-            <h3 className="text-lg font-medium text-gray-900 flex items-center space-x-2">
-              <ShieldCheck className="w-5 h-5 text-emerald-600" />
-              <span>Secure Checkout ({gateway === 'paystack' ? 'Paystack' : 'Flutterwave'})</span>
-            </h3>
-            <button onClick={onClose} className="text-gray-400 hover:text-gray-500">
-              <X className="w-6 h-6" />
+    <div className="fixed inset-0 z-50 overflow-y-auto" role="dialog" aria-modal="true" aria-label="Checkout">
+      <div className="flex min-h-screen items-center justify-center p-4">
+        <div className="fixed inset-0 bg-black/50" onClick={busy ? undefined : onClose} />
+        <div className="relative w-full max-w-xl overflow-hidden rounded-2xl bg-white text-left shadow-2xl">
+          <div className="flex items-center justify-between border-b bg-gray-50 px-6 py-4">
+            <h3 className="text-lg font-bold text-gray-900">{placed ? `Order ${placed.order.id}` : 'Checkout'}</h3>
+            <button onClick={onClose} disabled={busy} aria-label="Close" className="text-gray-400 hover:text-gray-600">
+              <X className="h-6 w-6" />
             </button>
           </div>
 
-          <div className="px-6 py-4">
-            {step === 'shipping' ? (
-              <form onSubmit={handleSubmitShipping} className="space-y-4">
-                <h4 className="font-medium text-gray-900">Shipping Information</h4>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700">Full Name</label>
-                  <input
-                    type="text"
-                    required
-                    value={shipping.fullName}
-                    onChange={(e) => setShipping({ ...shipping, fullName: e.target.value })}
-                    className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:ring-emerald-500 focus:border-emerald-500 sm:text-sm"
-                  />
-                </div>
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700">Email</label>
-                    <input
-                      type="email"
-                      required
-                      value={shipping.email}
-                      onChange={(e) => setShipping({ ...shipping, email: e.target.value })}
-                      className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:ring-emerald-500 focus:border-emerald-500 sm:text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700">Phone</label>
-                    <input
-                      type="text"
-                      required
-                      value={shipping.phone}
-                      onChange={(e) => setShipping({ ...shipping, phone: e.target.value })}
-                      className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:ring-emerald-500 focus:border-emerald-500 sm:text-sm"
-                    />
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700">Street Address</label>
-                  <input
-                    type="text"
-                    required
-                    value={shipping.address}
-                    onChange={(e) => setShipping({ ...shipping, address: e.target.value })}
-                    className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:ring-emerald-500 focus:border-emerald-500 sm:text-sm"
-                  />
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700">City</label>
-                    <input
-                      type="text"
-                      required
-                      value={shipping.city}
-                      onChange={(e) => setShipping({ ...shipping, city: e.target.value })}
-                      className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:ring-emerald-500 focus:border-emerald-500 sm:text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700">State</label>
-                    <input
-                      type="text"
-                      required
-                      value={shipping.state}
-                      onChange={(e) => setShipping({ ...shipping, state: e.target.value })}
-                      className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:ring-emerald-500 focus:border-emerald-500 sm:text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700">Country</label>
-                    <input
-                      type="text"
-                      required
-                      value={shipping.country}
-                      onChange={(e) => setShipping({ ...shipping, country: e.target.value })}
-                      className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:ring-emerald-500 focus:border-emerald-500 sm:text-sm"
-                    />
-                  </div>
-                </div>
-                <button
-                  type="submit"
-                  className="w-full mt-6 py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-emerald-600 hover:bg-emerald-700"
-                >
-                  Continue to Payment
-                </button>
-              </form>
-            ) : (
-              <div className="space-y-6">
-                <div>
-                  <h4 className="font-medium text-gray-900 mb-3">Choose Payment Gateway</h4>
-                  <div className="grid grid-cols-2 gap-4">
-                    <button
-                      type="button"
-                      onClick={() => setGateway('paystack')}
-                      className={`p-4 border rounded-lg flex flex-col items-center justify-center space-y-2 ${
-                        gateway === 'paystack' ? 'border-emerald-600 bg-emerald-50 text-emerald-700' : 'border-gray-200 text-gray-700'
-                      }`}
-                    >
-                      <CreditCard className="w-6 h-6" />
-                      <span className="font-medium">Paystack</span>
-                      <span className="text-xs text-gray-500">Cards, USSD, Bank Transfer</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setGateway('flutterwave')}
-                      className={`p-4 border rounded-lg flex flex-col items-center justify-center space-y-2 ${
-                        gateway === 'flutterwave' ? 'border-emerald-600 bg-emerald-50 text-emerald-700' : 'border-gray-200 text-gray-700'
-                      }`}
-                    >
-                      <CreditCard className="w-6 h-6" />
-                      <span className="font-medium">Flutterwave</span>
-                      <span className="text-xs text-gray-500">Global & Local Payments</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div className="bg-gray-50 p-4 rounded-md">
-                  <div className="flex justify-between text-sm text-gray-600 mb-1">
-                    <span>Items Total:</span>
-                    <span>{currency === 'NGN' ? `₦${totalNGN.toLocaleString()}` : `$${totalUSD.toFixed(2)}`}</span>
-                  </div>
-                  <div className="flex justify-between text-base font-bold text-gray-900 pt-2 border-t border-gray-200">
-                    <span>Total Amount:</span>
-                    <span>{currency === 'NGN' ? `₦${totalNGN.toLocaleString()}` : `$${totalUSD.toFixed(2)}`}</span>
-                  </div>
-                </div>
-
-                <div className="flex space-x-3">
-                  <button
-                    type="button"
-                    onClick={() => setStep('shipping')}
-                    className="w-1/3 py-2 px-4 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 bg-white hover:bg-gray-50"
-                  >
-                    Back
+          {placed ? (
+            <div className="space-y-4 p-6">
+              {placed.order.payment === 'paystack' && !paid && placed.order.status === 'awaiting_payment' ? (
+                <>
+                  <p className="text-gray-700">Your order is saved. Pay {naira(placed.order.total)} with Paystack to confirm it.</p>
+                  <button onClick={() => payWithPaystack(placed)} disabled={busy} className="w-full rounded-lg bg-emerald-600 px-6 py-3 font-bold text-white hover:bg-emerald-700 disabled:opacity-60">
+                    {busy ? 'Checking your payment…' : 'Pay now'}
                   </button>
-                  <button
-                    type="button"
-                    disabled={loading}
-                    onClick={handlePay}
-                    className="w-2/3 py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-emerald-600 hover:bg-emerald-700 flex justify-center items-center space-x-2"
-                  >
-                    {loading ? (
-                      <span>Processing Payment...</span>
-                    ) : (
-                      <span>Pay {currency === 'NGN' ? `₦${totalNGN.toLocaleString()}` : `$${totalUSD.toFixed(2)}`}</span>
-                    )}
+                  <button onClick={() => verify(placed.order.id)} disabled={busy} className="w-full text-sm font-semibold text-emerald-700 underline">
+                    I've paid: check again
                   </button>
+                </>
+              ) : (
+                <div className="flex items-start gap-3 rounded-xl bg-emerald-50 p-4 text-emerald-900">
+                  <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0" />
+                  <div>
+                    <p className="font-bold">
+                      {placed.order.payment === 'transfer' ? 'Order saved. Now make the transfer.' : paid ? 'Payment received. Thank you!' : 'Order placed. Thank you!'}
+                    </p>
+                    <p className="mt-1 text-sm">
+                      Keep your order number <b>{placed.order.id}</b>. You can follow it any time under "My orders".
+                      {placed.order.payment === 'cod' && ' You pay when it arrives.'}
+                    </p>
+                  </div>
                 </div>
+              )}
+
+              {placed.bank && (
+                <div className="rounded-xl border border-gray-200 p-4 text-sm">
+                  <p className="mb-2 font-bold text-gray-900">Transfer {naira(placed.order.total)} to:</p>
+                  <dl className="grid grid-cols-[auto,1fr] gap-x-4 gap-y-1">
+                    <dt className="text-gray-500">Bank</dt><dd className="font-semibold">{placed.bank.bankName}</dd>
+                    <dt className="text-gray-500">Account number</dt>
+                    <dd className="flex items-center gap-2 font-semibold">
+                      {placed.bank.accountNumber}
+                      <button aria-label="Copy account number" onClick={() => navigator.clipboard?.writeText(placed.bank!.accountNumber)} className="text-emerald-700"><Copy className="h-4 w-4" /></button>
+                    </dd>
+                    <dt className="text-gray-500">Account name</dt><dd className="font-semibold">{placed.bank.accountName}</dd>
+                    <dt className="text-gray-500">Narration</dt><dd className="font-semibold">{placed.order.id}</dd>
+                  </dl>
+                  <p className="mt-3 text-gray-600">Put your order number as the narration. We confirm your order as soon as the money arrives.</p>
+                </div>
+              )}
+              {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+              {(paid || placed.order.payment !== 'paystack') && (
+                <button onClick={onClose} className="w-full rounded-lg border border-gray-300 px-6 py-3 font-bold text-gray-800 hover:bg-gray-50">Done</button>
+              )}
+            </div>
+          ) : (
+            <form onSubmit={submit} className="space-y-4 p-6">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="sm:col-span-2">{field('name', 'Full name', 'text', 'name')}</div>
+                {field('email', 'Email', 'email', 'email')}
+                {field('phone', 'Phone number', 'tel', 'tel')}
+                <div className="sm:col-span-2">{field('address', 'Delivery address', 'text', 'street-address')}</div>
+                {field('city', 'City', 'text', 'address-level2')}
+                {field('state', 'State', 'text', 'address-level1')}
+                <div className="sm:col-span-2">{field('country', 'Country', 'text', 'country-name')}</div>
+                <label className="block text-sm sm:col-span-2">
+                  <span className="mb-1 block font-semibold text-gray-700">Note for us (optional)</span>
+                  <input value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} className="w-full rounded-lg border border-gray-300 px-3 py-2 focus:border-emerald-600 focus:outline-none" />
+                </label>
               </div>
-            )}
-          </div>
+
+              <fieldset>
+                <legend className="mb-2 text-sm font-semibold text-gray-700">How do you want to pay?</legend>
+                {methods.length === 0 ? (
+                  <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">The shop isn't taking orders right now. Please check back soon.</p>
+                ) : (
+                  <div className="grid gap-2">
+                    {methods.map((m) => (
+                      <label key={m} className={`flex cursor-pointer items-center gap-3 rounded-lg border px-4 py-3 text-sm font-semibold ${payment === m ? 'border-emerald-600 bg-emerald-50' : 'border-gray-200'}`}>
+                        <input type="radio" name="payment" value={m} checked={payment === m} onChange={() => setPayment(m)} className="accent-emerald-600" />
+                        {PAYMENT_LABEL[m]}
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </fieldset>
+
+              <dl className="space-y-1 rounded-xl bg-gray-50 p-4 text-sm">
+                <div className="flex justify-between"><dt>Items</dt><dd>{money(subtotal, currency, store.usdRate)}</dd></div>
+                <div className="flex justify-between"><dt>Delivery</dt><dd>{delivery === 0 ? 'Free' : money(delivery, currency, store.usdRate)}</dd></div>
+                <div className="flex justify-between border-t pt-2 text-base font-black"><dt>Total</dt><dd>{money(total, currency, store.usdRate)}</dd></div>
+                {currency === 'USD' && <p className="pt-1 text-xs text-gray-500">You pay in naira: {naira(total)}.</p>}
+              </dl>
+
+              {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+              <button type="submit" disabled={busy || !payment || items.length === 0} className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-6 py-3 font-bold text-white hover:bg-emerald-700 disabled:opacity-60">
+                <ShieldCheck className="h-5 w-5" />
+                {busy ? 'Placing your order…' : payment === 'paystack' ? `Place order and pay ${naira(total)}` : 'Place order'}
+              </button>
+            </form>
+          )}
         </div>
       </div>
     </div>

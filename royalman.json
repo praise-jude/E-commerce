@@ -1,0 +1,7 @@
+{
+  "site": "ewah.royalmancloud.com",
+  "folder": "shop",
+  "build": "npm run build",
+  "output": "dist",
+  "keep": ["uploads"]
+}
