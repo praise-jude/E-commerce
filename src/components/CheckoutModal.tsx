@@ -5,18 +5,29 @@ import { CartItem, Currency, ShippingAddress, Order } from '../types';
 interface CheckoutModalProps {
   isOpen: boolean;
   onClose: () => void;
-  items: CartItem[];
-  currency: Currency;
-  onOrderSuccess: (order: Order) => void;
+  items?: CartItem[];
+  cart?: CartItem[];
+  currency?: Currency;
+  onOrderSuccess?: (order: Order) => void;
+  onCompleteOrder?: (orderData: {
+    customerName: string;
+    phone: string;
+    address: string;
+    city: string;
+    paymentMethod: 'paystack' | 'flutterwave' | 'cod';
+  }) => void;
 }
 
 export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   isOpen,
   onClose,
-  items,
-  currency,
+  items: propsItems,
+  cart,
+  currency = 'NGN',
   onOrderSuccess,
+  onCompleteOrder,
 }) => {
+  const items = propsItems || cart || [];
   const [step, setStep] = useState<'shipping' | 'payment'>('shipping');
   const [gateway, setGateway] = useState<'paystack' | 'flutterwave'>('paystack');
   const [loading, setLoading] = useState(false);
@@ -32,8 +43,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
   if (!isOpen) return null;
 
-  const totalNGN = items.reduce((sum, item) => sum + item.product.priceNGN * item.quantity, 0);
-  const totalUSD = items.reduce((sum, item) => sum + item.product.priceUSD * item.quantity, 0);
+  const totalNGN = items.reduce((sum, item) => sum + (item.product.priceNGN || item.product.price) * item.quantity, 0);
+  const totalUSD = items.reduce((sum, item) => sum + (item.product.priceUSD || item.product.price) * item.quantity, 0);
 
   const handleSubmitShipping = (e: React.FormEvent) => {
     e.preventDefault();
@@ -44,18 +55,29 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     setLoading(true);
     setTimeout(() => {
       setLoading(false);
-      const newOrder: Order = {
-        id: 'ORD-' + Math.floor(100000 + Math.random() * 900000),
-        items: [...items],
-        totalNGN,
-        totalUSD,
-        currency,
-        gateway,
-        status: 'success',
-        date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-        shipping,
-      };
-      onOrderSuccess(newOrder);
+      if (onCompleteOrder) {
+        onCompleteOrder({
+          customerName: shipping.fullName,
+          phone: shipping.phone,
+          address: shipping.address,
+          city: shipping.city,
+          paymentMethod: gateway,
+        });
+      } else if (onOrderSuccess) {
+        const newOrder: Order = {
+          id: 'ORD-' + Math.floor(100000 + Math.random() * 900000),
+          items: [...items],
+          totalNGN,
+          totalUSD,
+          currency,
+          gateway,
+          paymentMethod: gateway,
+          status: 'Processing',
+          date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+          shipping,
+        };
+        onOrderSuccess(newOrder);
+      }
       onClose();
     }, 1500);
   };
@@ -67,7 +89,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         <div className="inline-block align-bottom bg-white rounded-lg text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:align-middle sm:max-w-lg sm:w-full">
           <div className="flex items-center justify-between px-6 py-4 bg-gray-50 border-b border-gray-200">
             <h3 className="text-lg font-medium text-gray-900 flex items-center space-x-2">
-              <ShieldCheck className="w-5 h-5 text-indigo-600" />
+              <ShieldCheck className="w-5 h-5 text-emerald-600" />
               <span>Secure Checkout ({gateway === 'paystack' ? 'Paystack' : 'Flutterwave'})</span>
             </h3>
             <button onClick={onClose} className="text-gray-400 hover:text-gray-500">
@@ -86,7 +108,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     required
                     value={shipping.fullName}
                     onChange={(e) => setShipping({ ...shipping, fullName: e.target.value })}
-                    className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                    className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:ring-emerald-500 focus:border-emerald-500 sm:text-sm"
                   />
                 </div>
                 <div className="grid grid-cols-2 gap-4">
@@ -97,7 +119,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                       required
                       value={shipping.email}
                       onChange={(e) => setShipping({ ...shipping, email: e.target.value })}
-                      className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                      className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:ring-emerald-500 focus:border-emerald-500 sm:text-sm"
                     />
                   </div>
                   <div>
@@ -107,7 +129,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                       required
                       value={shipping.phone}
                       onChange={(e) => setShipping({ ...shipping, phone: e.target.value })}
-                      className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                      className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:ring-emerald-500 focus:border-emerald-500 sm:text-sm"
                     />
                   </div>
                 </div>
@@ -118,7 +140,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     required
                     value={shipping.address}
                     onChange={(e) => setShipping({ ...shipping, address: e.target.value })}
-                    className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                    className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:ring-emerald-500 focus:border-emerald-500 sm:text-sm"
                   />
                 </div>
                 <div className="grid grid-cols-3 gap-2">
@@ -129,7 +151,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                       required
                       value={shipping.city}
                       onChange={(e) => setShipping({ ...shipping, city: e.target.value })}
-                      className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                      className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:ring-emerald-500 focus:border-emerald-500 sm:text-sm"
                     />
                   </div>
                   <div>
@@ -139,7 +161,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                       required
                       value={shipping.state}
                       onChange={(e) => setShipping({ ...shipping, state: e.target.value })}
-                      className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                      className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:ring-emerald-500 focus:border-emerald-500 sm:text-sm"
                     />
                   </div>
                   <div>
@@ -149,13 +171,13 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                       required
                       value={shipping.country}
                       onChange={(e) => setShipping({ ...shipping, country: e.target.value })}
-                      className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                      className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:ring-emerald-500 focus:border-emerald-500 sm:text-sm"
                     />
                   </div>
                 </div>
                 <button
                   type="submit"
-                  className="w-full mt-6 py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700"
+                  className="w-full mt-6 py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-emerald-600 hover:bg-emerald-700"
                 >
                   Continue to Payment
                 </button>
@@ -169,7 +191,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                       type="button"
                       onClick={() => setGateway('paystack')}
                       className={`p-4 border rounded-lg flex flex-col items-center justify-center space-y-2 ${
-                        gateway === 'paystack' ? 'border-indigo-600 bg-indigo-50 text-indigo-700' : 'border-gray-200 text-gray-700'
+                        gateway === 'paystack' ? 'border-emerald-600 bg-emerald-50 text-emerald-700' : 'border-gray-200 text-gray-700'
                       }`}
                     >
                       <CreditCard className="w-6 h-6" />
@@ -180,7 +202,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                       type="button"
                       onClick={() => setGateway('flutterwave')}
                       className={`p-4 border rounded-lg flex flex-col items-center justify-center space-y-2 ${
-                        gateway === 'flutterwave' ? 'border-indigo-600 bg-indigo-50 text-indigo-700' : 'border-gray-200 text-gray-700'
+                        gateway === 'flutterwave' ? 'border-emerald-600 bg-emerald-50 text-emerald-700' : 'border-gray-200 text-gray-700'
                       }`}
                     >
                       <CreditCard className="w-6 h-6" />
@@ -213,7 +235,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     type="button"
                     disabled={loading}
                     onClick={handlePay}
-                    className="w-2/3 py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 flex justify-center items-center space-x-2"
+                    className="w-2/3 py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-emerald-600 hover:bg-emerald-700 flex justify-center items-center space-x-2"
                   >
                     {loading ? (
                       <span>Processing Payment...</span>

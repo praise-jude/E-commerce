@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { PRODUCTS } from './data/products';
-import { Product, CartItem, Order, UserProfile } from './types';
+import { Product, CartItem, Order, UserProfile, Currency } from './types';
 import { ProductDetailModal } from './components/ProductDetailModal';
 import { CartDrawer } from './components/CartDrawer';
 import { CheckoutModal } from './components/CheckoutModal';
@@ -11,6 +11,7 @@ export function App() {
   const [products, setProducts] = useState<Product[]>(PRODUCTS);
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [currency, setCurrency] = useState<Currency>('NGN');
   
   const [cart, setCart] = useState<CartItem[]>([]);
   const [wishlist, setWishlist] = useState<string[]>([]);
@@ -52,16 +53,20 @@ export function App() {
     setIsCartOpen(true);
   };
 
-  const handleUpdateQuantity = (index: number, quantity: number) => {
+  const handleUpdateQuantity = (productId: string, quantity: number) => {
     if (quantity <= 0) {
-      setCart((prev) => prev.filter((_, i) => i !== index));
+      setCart((prev) => prev.filter((item) => item.product.id !== productId));
     } else {
       setCart((prev) => {
-        const updated = [...prev];
-        updated[index].quantity = quantity;
-        return updated;
+        return prev.map((item) => 
+          item.product.id === productId ? { ...item, quantity } : item
+        );
       });
     }
+  };
+
+  const handleRemoveItem = (productId: string) => {
+    setCart((prev) => prev.filter((item) => item.product.id !== productId));
   };
 
   const handleToggleWishlist = (productId: string) => {
@@ -85,14 +90,20 @@ export function App() {
     city: string;
     paymentMethod: 'paystack' | 'flutterwave' | 'cod';
   }) => {
-    const total = cart.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
+    const totalNGN = cart.reduce((sum, item) => sum + item.product.priceNGN * item.quantity, 0);
+    const totalUSD = cart.reduce((sum, item) => sum + item.product.priceUSD * item.quantity, 0);
     const newOrder: Order = {
       id: 'NGX-' + Math.floor(100000 + Math.random() * 900000),
       items: [...cart],
-      total,
-      ...orderData,
+      totalNGN,
+      totalUSD,
+      total: totalNGN,
+      currency,
+      gateway: orderData.paymentMethod === 'cod' ? 'paystack' : orderData.paymentMethod,
       status: 'Processing',
+      date: new Date().toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' }),
       createdAt: new Date().toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' }),
+      ...orderData,
     };
 
     setOrders((prev) => [newOrder, ...prev]);
@@ -127,6 +138,12 @@ export function App() {
           </div>
 
           <div className="flex items-center space-x-4">
+            <button
+              onClick={() => setCurrency(currency === 'NGN' ? 'USD' : 'NGN')}
+              className="rounded-lg bg-gray-100 px-3 py-2 text-xs font-bold text-gray-700 hover:bg-gray-200"
+            >
+              {currency === 'NGN' ? '🇳🇬 NGN (₦)' : '🇺🇸 USD ($)'}
+            </button>
             <button
               onClick={() => setIsAdminOpen(true)}
               className="hidden rounded-lg bg-gray-100 px-3 py-2 text-xs font-bold text-gray-700 hover:bg-gray-200 sm:block"
@@ -262,11 +279,13 @@ export function App() {
                   <div className="mt-4 flex items-center justify-between border-t pt-4">
                     <div>
                       <span className="text-xl font-black text-gray-900">
-                        ₦{product.price.toLocaleString()}
+                        {currency === 'NGN' ? `₦${product.priceNGN.toLocaleString()}` : `$${product.priceUSD.toFixed(2)}`}
                       </span>
                       {product.originalPrice && (
                         <span className="ml-2 text-sm text-gray-400 line-through">
-                          ₦{product.originalPrice.toLocaleString()}
+                          {currency === 'NGN'
+                            ? `₦${(product.originalPrice).toLocaleString()}`
+                            : `$${(product.originalPrice / 1500).toFixed(2)}`}
                         </span>
                       )}
                     </div>
@@ -302,14 +321,17 @@ export function App() {
         isOpen={!!selectedProduct}
         onClose={() => setSelectedProduct(null)}
         onAddToCart={handleAddToCart}
+        currency={currency}
       />
 
       <CartDrawer
         isOpen={isCartOpen}
         onClose={() => setIsCartOpen(false)}
-        cart={cart}
+        items={cart}
         onUpdateQuantity={handleUpdateQuantity}
-        onOpenCheckout={() => {
+        onRemoveItem={handleRemoveItem}
+        currency={currency}
+        onProceedToCheckout={() => {
           setIsCartOpen(false);
           setIsCheckoutOpen(true);
         }}
@@ -318,7 +340,8 @@ export function App() {
       <CheckoutModal
         isOpen={isCheckoutOpen}
         onClose={() => setIsCheckoutOpen(false)}
-        cart={cart}
+        items={cart}
+        currency={currency}
         onCompleteOrder={handleCheckoutComplete}
       />
 
@@ -327,6 +350,7 @@ export function App() {
         onClose={() => setIsProfileOpen(false)}
         userProfile={userProfile}
         orders={orders}
+        currency={currency}
       />
 
       <AdminModal

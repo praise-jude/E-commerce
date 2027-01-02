@@ -33,10 +33,13 @@ export const AdminModal: React.FC<AdminModalProps> = ({
       return;
     }
 
+    const priceNum = Number(price);
     const newProduct: Product = {
       id: 'prod-' + Date.now(),
       name,
-      price: Number(price),
+      price: priceNum,
+      priceNGN: priceNum,
+      priceUSD: Math.round(priceNum / 1500 * 100) / 100,
       image,
       category,
       description: description || 'High quality Nigerian fashion item.',
@@ -171,7 +174,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
                   <img src={p.image} alt={p.name} className="h-12 w-12 rounded object-cover" />
                   <div>
                     <h4 className="font-medium text-gray-800">{p.name}</h4>
-                    <p className="text-sm text-emerald-600 font-semibold">₦{p.price.toLocaleString()}</p>
+                    <p className="text-sm text-emerald-600 font-semibold">₦{p.priceNGN.toLocaleString()}</p>
                   </div>
                 </div>
                 <button
