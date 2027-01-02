@@ -2,8 +2,8 @@
 
 Vortex, a Nigerian fashion shop (Ankara, Agbada, Kaftan, Streetwear) with a real backend and an Admin Control Center.
 
-- Shop: https://ewah.royalmancloud.com/shop/
-- Admin Control Center: https://ewah.royalmancloud.com/shop/admin/ (owner only, password protected)
+- Shop: https://vortex.royalmancloud.com/
+- Admin Control Center: https://vortex.royalmancloud.com/admin/ (owner only, password protected)
 
 ## How it works
 
@@ -25,11 +25,11 @@ npm run build    # type check + build into dist/
 
 ## Hosting
 
-- Royalman Cloud hosting account hbh86cv (Starter), website ewah.royalmancloud.com, folder `/shop`.
-- ewah.royalmancloud.com also holds other projects (Ẹ̀wà Kitchen, /cards, /app and more). NEVER connect "Deploy from GitHub" to this website: it replaces the whole website.
-- Deploy = build, then put `dist/` into `public_html/shop`, keeping `public_html/shop/uploads` (product photos) and never touching `shop-data/`.
+- Its own Royalman Cloud hosting account hxqqayb (Starter, on the owner's account), website vortex.royalmancloud.com. The shop is the whole website.
+- Deploy = build, then put `dist/` into `public_html`, keeping `public_html/uploads` (product photos) and never touching `shop-data/` (next to `public_html`).
+- The build is for the top of a website. For a folder instead, build with `VORTEX_BASE=/folder/`; the PHP works out its own address.
 - `royalman.json` says where this project deploys; CodeFix uses it.
-- First admin: open /shop/admin/ and set a password with the owner's email (allowed once, until the set-up time in `shop-data/config.php` runs out).
+- First admin: open /admin/ and set a password with the owner's email (allowed once, until the set-up time in `shop-data/config.php` runs out).
 
 ## Folders
 
@@ -42,7 +42,7 @@ npm run build    # type check + build into dist/
 
 - Prices, stock and totals are decided by the server, never by the browser.
 - No fake data: no sample customers, orders or payments.
-- Keep `shop-data/` and `shop/uploads/` on every deploy.
+- Keep `shop-data/` and `uploads/` on every deploy.
 
 ## Done
 
@@ -53,4 +53,4 @@ npm run build    # type check + build into dist/
 
 ## Next
 
-- Owner: open /shop/admin/, create the admin password, then add bank details and/or Paystack keys in "Payments & delivery".
+- Owner: open https://vortex.royalmancloud.com/admin/, create the admin password, then add bank details and/or Paystack keys in "Payments & delivery".

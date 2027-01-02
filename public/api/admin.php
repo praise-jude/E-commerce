@@ -1,5 +1,5 @@
 <?php
-// The Admin Control Center's API: /shop/api/admin.php?a=<action>. Everything except me, login and setup needs the
+// The Admin Control Center's API: <shop>/api/admin.php?a=<action>. Everything except me, login and setup needs the
 // admin signed in; every change must carry the X-Vortex header that only the admin page sends.
 declare(strict_types=1);
 require __DIR__ . '/_lib.php';
@@ -93,7 +93,7 @@ switch ("$method $a") {
     $category = (string) ($b['category'] ?? '');
     if (!in_array($category, CATEGORIES, true)) bad('Choose a category.');
     $image = str($b, 'image', 500, true);
-    if (!preg_match('#^(https://[^\s"<>]+|/shop/uploads/[a-f0-9]{24}\.(jpg|png|webp))$#', $image)) bad('Upload a photo, or paste a link that starts with https://');
+    if (!preg_match('#^(https://[^\s"<>]+|' . preg_quote(base_path(), '#') . '/uploads/[a-f0-9]{24}\.(jpg|png|webp))$#', $image)) bad('Upload a photo, or paste a link that starts with https://');
     $list = function (string $k) use ($b): array {
       $v = is_array($b[$k] ?? null) ? $b[$k] : explode(',', (string) ($b[$k] ?? ''));
       $v = array_values(array_unique(array_filter(array_map(fn ($x) => mb_substr(trim((string) $x), 0, 40), $v), fn ($x) => $x !== '')));
@@ -132,7 +132,7 @@ switch ("$method $a") {
     $name = bin2hex(random_bytes(12)) . '.' . $ext;
     if (!move_uploaded_file($f['tmp_name'], "$dir/$name")) bad('The photo could not be saved. Please try again.', 500);
     chmod("$dir/$name", 0644);
-    out(['url' => "/shop/uploads/$name"]);
+    out(['url' => base_path() . "/uploads/$name"]);
 
   case 'GET settings':
     out(['settings' => [

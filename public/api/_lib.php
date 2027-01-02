@@ -1,6 +1,7 @@
 <?php
 // Vortex shop API: small JSON endpoints over a SQLite database kept OUTSIDE the public folder
-// (public_html/shop/api → ../../../shop-data/shop.sqlite), so nobody can download it.
+// (sites/<domain>/shop-data/shop.sqlite, next to public_html), so nobody can download it. Works at the top of a
+// website (/api/...) or in a folder of one (/shop/api/...).
 declare(strict_types=1);
 if (realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? '')) === __FILE__) { http_response_code(404); exit; }
 
@@ -11,8 +12,14 @@ header('X-Content-Type-Options: nosniff');
 const STATUSES = ['awaiting_payment', 'paid', 'processing', 'shipped', 'delivered', 'cancelled'];
 const CATEGORIES = ['Ankara', 'Agbada', 'Kaftan', 'Streetwear'];
 
+// The website's folder that holds public_html: shop-data lives there, beside it.
 function data_dir(): string {
-  $d = getenv('VORTEX_DATA') ?: dirname(__DIR__, 3) . '/shop-data';
+  $d = getenv('VORTEX_DATA') ?: '';
+  if ($d === '') {
+    $p = __DIR__;
+    while ($p !== dirname($p) && basename($p) !== 'public_html') $p = dirname($p);
+    $d = (basename($p) === 'public_html' ? dirname($p) : dirname(__DIR__, 2)) . '/shop-data';
+  }
   if (!is_dir($d)) mkdir($d, 0750, true);
   return $d;
 }
@@ -150,12 +157,18 @@ function limit(string $kind, int $max, int $seconds, bool $record = true): void 
 }
 function record_attempt(string $kind): void { db()->prepare('INSERT INTO attempts (ip, kind, at) VALUES (?, ?, ?)')->execute([client_ip(), $kind, time()]); }
 
+// Where the shop is on its website: '' at the top, '/shop' in a folder (from this request's own path).
+function base_path(): string {
+  $b = rtrim(str_replace('\\', '/', dirname(dirname((string) ($_SERVER['SCRIPT_NAME'] ?? '/api/x.php')))), '/');
+  return preg_match('#^(/[A-Za-z0-9._-]+)*$#', $b) ? $b : '';
+}
+
 function start_session(): void {
   if (session_status() === PHP_SESSION_ACTIVE) return;
   ini_set('session.gc_maxlifetime', '28800');
   ini_set('session.use_strict_mode', '1');
   session_name('vtx_admin');
-  session_set_cookie_params(['lifetime' => 0, 'path' => '/shop/', 'secure' => true, 'httponly' => true, 'samesite' => 'Strict']);
+  session_set_cookie_params(['lifetime' => 0, 'path' => base_path() . '/', 'secure' => true, 'httponly' => true, 'samesite' => 'Strict']);
   session_start();
 }
 

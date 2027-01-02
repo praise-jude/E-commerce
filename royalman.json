@@ -1,6 +1,6 @@
 {
-  "site": "ewah.royalmancloud.com",
-  "folder": "shop",
+  "site": "vortex.royalmancloud.com",
+  "folder": "",
   "build": "npm run build",
   "output": "dist",
   "keep": ["uploads"]
